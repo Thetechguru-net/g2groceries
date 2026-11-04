@@ -25,12 +25,12 @@ Sign in on the phone screen. The **Server** field defaults to the Android compan
 
 ## Using it on the glasses
 
-| Screen | Swipe | Press | Long press (on release) | Double press |
+| Screen | Swipe | Press | Long press | Double press |
 |---|---|---|---|---|
 | Lists | move | open list | — | exit |
-| Items | move | — | check / uncheck | jump to first checked item |
+| Items | move | — | check / uncheck | jump to next category |
 
-Contextual menu: **Sync all** and **All lists**. Double-press on an empty checked section leaves the selection unchanged. Opening a list, choosing **Sync all**, and choosing **All lists** permanently delete all checked-off items from that OurGroceries list.
+Contextual menu: **Sync all** and **All lists**. Double-press moves through the categories in order, then the crossed-off items, then back to the first category. Opening a list, choosing **Sync all**, and choosing **All lists** permanently delete all checked-off items from that OurGroceries list.
 
 Only unchecked items are retrieved from OurGroceries and grouped under category headings. Items checked off locally remain visible until the next successful refresh; checked items are not downloaded.
 List names show the number of unchecked items in each list.

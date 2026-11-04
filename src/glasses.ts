@@ -10,8 +10,9 @@
 //
 // Gestures
 //   Lists screen:  swipe = move, press = open list, double press = exit
-//   Items screen:  swipe = move, long press (on release) = check / uncheck,
-//                  double press = jump to the first checked item
+//   Items screen:  swipe = move, long press = check / uncheck,
+//                  double press = jump to the next category, cycling through
+//                  the crossed-off section back to the first category
 //   Menu:          Sync all, All lists
 import {
   CreateStartUpPageContainer, MenuContainerProperty, MenuItemProperty, OsEventTypeList, TextContainerProperty,
@@ -102,8 +103,6 @@ let selected = -1            // index into rows; always an item row, or -1 if no
 let offset = 0
 let selectedId: string | null = null
 let screen: 'signedOut' | 'lists' | 'items' = 'signedOut'
-/** Only act on a long-press release if its press started on the items screen. */
-let longPressArmed = false
 
 const firstItem = (from: number, dir: 1 | -1): number => {
   for (let i = from; i >= 0 && i < rows.length; i += dir) if (rows[i].kind === 'item') return i
@@ -215,7 +214,6 @@ async function update(): Promise<void> {
 function show(next: typeof screen): void {
   if (next !== screen) { selected = -1; selectedId = null; offset = 0 }
   screen = next
-  longPressArmed = false
   rebuildRows()
   void update()
 }
@@ -256,11 +254,14 @@ function toggleSelected(): void {
   void update()
 }
 
-function jumpToFirstChecked(): void {
-  const checkedIds = new Set(state.list?.items.filter((item) => item.crossedOff).map((item) => item.id))
-  const index = rows.findIndex((row) => row.kind === 'item' && checkedIds.has(row.id))
+/** Select the first item under the next heading, wrapping to the first heading after the last. */
+function jumpToNextSection(): void {
+  const next = rows.findIndex((row, i) => i > selected && row.kind === 'heading')
+  const heading = next < 0 ? 0 : next
+  const index = firstItem(heading, 1)
   if (index < 0) return
   select(index)
+  offset = heading // show the section from its heading rather than at the bottom of the screen
   void update()
 }
 
@@ -295,16 +296,11 @@ function onEvent(event: EvenHubEvent): void {
       return
 
     case OsEventTypeList.LONG_PRESS_EVENT:
-      longPressArmed = screen === 'items'
-      return
-
-    case OsEventTypeList.LONG_PRESS_RELEASE_EVENT:
-      if (screen === 'items' && longPressArmed) toggleSelected()
-      longPressArmed = false
+      if (screen === 'items') toggleSelected()
       return
 
     case OsEventTypeList.DOUBLE_CLICK_EVENT:
-      if (screen === 'items') jumpToFirstChecked()
+      if (screen === 'items') jumpToNextSection()
       else void bridge.shutDownPageContainer(1) // system exit confirmation
       return
 

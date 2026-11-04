@@ -92,7 +92,7 @@ function renderAccount(): void {
         ? (n ? `Tap again — ${n} unsynced change${n > 1 ? 's' : ''} will be lost` : 'Tap again to sign out')
         : 'Sign out and forget credentials'}</button>
       <p class="muted small">On the glasses: swipe to move · press to open a list ·
-        long-press to check or uncheck · double-press to jump to the first checked item ·
+        long-press to check or uncheck · double-press to jump to the next category ·
         menu → All lists or Sync all.</p>
     </div>
     <details id="logs" class="card" ${logsOpen ? 'open' : ''}>
