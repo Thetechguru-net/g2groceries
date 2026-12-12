@@ -1,6 +1,5 @@
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
 }
 
 android {
@@ -16,12 +15,8 @@ android {
         applicationId = "com.thetechguru.g2groceries.proxy"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.0.4"
-    }
-
-    kotlinOptions {
-        jvmTarget = "17"
+        versionCode = 6
+        versionName = "1.0.5"
     }
 }
 
