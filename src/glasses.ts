@@ -13,7 +13,10 @@
 //   Items screen:  swipe = move, long press = check / uncheck,
 //                  double press = jump to the next category, cycling through
 //                  the crossed-off section back to the first category
-//   Menu:          Sync all, All lists
+//   Add item:      listens for one item and adds it to the open list;
+//                  long press = listen for another, double press = back to the
+//                  list and sync
+//   Menu:          Add item, Sync all, All lists
 import {
   CreateStartUpPageContainer, MenuContainerProperty, MenuItemProperty, OsEventTypeList, TextContainerProperty,
   TextContainerUpgrade, type EvenAppBridge, type EvenHubEvent,
@@ -22,6 +25,8 @@ import { pxTruncate } from '@evenrealities/pretext'
 import type { Item, ListData } from './api'
 import * as store from './store'
 import { state } from './store'
+import * as voice from './voice'
+import { log } from './log'
 
 const X = 16
 const WIDTH = 544            // 576 canvas minus 16 px side margins
@@ -40,6 +45,7 @@ const ID_BODY = 2
 
 const MENU_SYNC = 1
 const MENU_LISTS = 2
+const MENU_ADD = 3
 
 type Row =
   | { kind: 'heading'; text: string }
@@ -102,7 +108,17 @@ let rows: Row[] = []
 let selected = -1            // index into rows; always an item row, or -1 if none
 let offset = 0
 let selectedId: string | null = null
-let screen: 'signedOut' | 'lists' | 'items' = 'signedOut'
+let screen: 'signedOut' | 'lists' | 'items' | 'add' = 'signedOut'
+
+/** Add-item screen: what it is doing, what it heard, and what it has added this visit. */
+const add = {
+  phase: 'ready' as 'listening' | 'adding' | 'ready',
+  heard: '',
+  message: '',
+  added: [] as string[],
+  /** An add request still in flight, so finishing can wait for it before syncing. */
+  pending: null as Promise<void> | null,
+}
 
 const firstItem = (from: number, dir: 1 | -1): number => {
   for (let i = from; i >= 0 && i < rows.length; i += dir) if (rows[i].kind === 'item') return i
@@ -111,6 +127,8 @@ const firstItem = (from: number, dir: 1 | -1): number => {
 
 /** Rebuild rows from state, keeping the selection on the same item if it still exists. */
 function rebuildRows(keepIndex = false): void {
+  // The add screen has no rows; leave the list's rows and selection for the return.
+  if (screen === 'add') return
   const prev = selected
   rows = screen === 'items' && state.list ? buildItemRows(state.list)
     : screen === 'lists' ? listRows()
@@ -149,13 +167,16 @@ function statusText(): string {
 }
 
 function renderHeader(): string {
-  const title = screen === 'items' ? state.list?.name || 'List' : 'G2Groceries'
+  const title = screen === 'items' ? state.list?.name || 'List'
+    : screen === 'add' ? `Add to ${state.list?.name || 'list'}`
+    : 'G2Groceries'
   const status = statusText()
   return pxTruncate(status ? `${title}  ·  ${status}` : title, WIDTH)
 }
 
 function renderBody(): string {
   if (screen === 'signedOut') return 'Sign in on your phone to\nload your OurGroceries lists.'
+  if (screen === 'add') return renderAdd()
   if (!rows.length) {
     if (state.status === 'syncing') return 'Loading…'
     return screen === 'lists' ? 'No lists found.' : 'This list is empty.'
@@ -175,6 +196,26 @@ function renderBody(): string {
     if (row.kind === 'heading') return pxTruncate(row.text, WIDTH)
     return (offset + i === selected ? SEL : NOSEL) + pxTruncate(row.text, WIDTH - MARK_W)
   }).join('\n')
+}
+
+function renderAdd(): string {
+  const lines: string[] = []
+  if (add.phase === 'listening') {
+    lines.push('Listening… say an item.')
+    if (add.heard) lines.push(`"${add.heard}"`)
+  } else if (add.phase === 'adding') {
+    lines.push(`Adding "${add.heard}"…`)
+  } else {
+    if (add.message) lines.push(add.message)
+    lines.push('', 'Press and hold to add another.', 'Double-tap to finish.')
+  }
+  if (add.added.length) {
+    // The most recent items, one per line, as many as fit below the prompt.
+    lines.push('', `Added (${add.added.length}):`)
+    const room = Math.max(1, ROWS - lines.length)
+    for (const item of add.added.slice(-room)) lines.push(`  ${item}`)
+  }
+  return lines.map((line) => pxTruncate(line, WIDTH)).join('\n')
 }
 
 let busy = false
@@ -212,7 +253,9 @@ async function update(): Promise<void> {
 // ---------------------------------------------------------------- navigation
 
 function show(next: typeof screen): void {
-  if (next !== screen) { selected = -1; selectedId = null; offset = 0 }
+  // Going to and from the add screen keeps the list's selection and scroll.
+  const toOrFromAdd = next === 'add' || screen === 'add'
+  if (next !== screen && !toOrFromAdd) { selected = -1; selectedId = null; offset = 0 }
   screen = next
   rebuildRows()
   void update()
@@ -221,7 +264,10 @@ function show(next: typeof screen): void {
 function syncScreenWithState(): void {
   if (!state.creds) return show('signedOut')
   if (screen === 'signedOut') return show(state.list ? 'items' : 'lists')
-  if (screen === 'items' && !state.list) return show('lists')
+  if ((screen === 'items' || screen === 'add') && !state.list) {
+    voice.cancel()
+    return show('lists')
+  }
   rebuildRows()
   void update()
 }
@@ -235,6 +281,7 @@ async function openSelected(): Promise<void> {
 }
 
 async function backToLists(): Promise<void> {
+  voice.cancel()
   const listId = state.list?.id
   if (listId) await store.clearCrossedOff(listId)
   store.closeList()
@@ -265,6 +312,86 @@ function jumpToNextSection(): void {
   void update()
 }
 
+// ---------------------------------------------------------------- add item
+
+/** Open the add screen for the current list and listen for the first item. */
+function startAdding(): void {
+  if (screen !== 'items' || !state.list) return
+  add.added = []
+  add.heard = ''
+  add.message = ''
+  add.phase = 'ready'
+  show('add')
+  void listenForItem()
+}
+
+/** Listen for one utterance and add it to the list; then wait for a long press. */
+async function listenForItem(): Promise<void> {
+  const list = state.list
+  if (screen !== 'add' || !list || add.phase !== 'ready') return
+  if (!state.sonioxKey) {
+    add.message = 'Add a Soniox API key on your phone first (Voice input).'
+    void update()
+    return
+  }
+  add.phase = 'listening'
+  add.heard = ''
+  add.message = ''
+  void update()
+
+  let text = ''
+  try {
+    text = cleanItem(await voice.listen(state.sonioxKey, {
+      onPartial: (heard) => {
+        add.heard = heard
+        void update()
+      },
+    }))
+  } catch (err) {
+    add.phase = 'ready'
+    add.message = (err as Error)?.message || 'Voice input failed.'
+    void update()
+    return
+  }
+  if (screen !== 'add') return // left while listening
+
+  if (!text) {
+    add.phase = 'ready'
+    add.message = "Didn't catch that."
+    void update()
+    return
+  }
+
+  add.phase = 'adding'
+  add.heard = text
+  void update()
+  add.pending = store.addItem(list.id, text).then(() => {
+    add.added.push(text)
+    add.message = `Added "${text}".`
+  }, (err) => {
+    log.error(`add item failed: ${(err as Error)?.message}`)
+    add.message = `Couldn't add "${text}": ${(err as Error)?.message || 'error'}`
+  })
+  await add.pending
+  add.pending = null
+  add.phase = 'ready'
+  void update()
+}
+
+/** "milk." → "Milk": drop the sentence punctuation speech recognition adds. */
+function cleanItem(text: string): string {
+  const t = text.trim().replace(/[.!?,;:]+$/, '').trim()
+  return t ? t[0].toUpperCase() + t.slice(1) : ''
+}
+
+/** Leave the add screen and sync the list, once any add still being sent has finished. */
+async function finishAdding(): Promise<void> {
+  voice.cancel()
+  show('items')
+  await add.pending
+  await store.syncAll()
+}
+
 // ---------------------------------------------------------------- events
 
 function eventType(event: EvenHubEvent): number | undefined {
@@ -275,10 +402,28 @@ function eventType(event: EvenHubEvent): number | undefined {
 }
 
 function onEvent(event: EvenHubEvent): void {
+  if (event.audioEvent) {
+    voice.handleAudio(event.audioEvent.audioPcm)
+    return
+  }
+
   if (event.menuItemClickEvent) {
     const id = event.menuItemClickEvent.itemID
-    if (id === MENU_SYNC) void store.syncAll()
-    else if (id === MENU_LISTS && screen === 'items') void backToLists()
+    if (id === MENU_ADD) startAdding()
+    else if (id === MENU_SYNC) void store.syncAll()
+    else if (id === MENU_LISTS && (screen === 'items' || screen === 'add')) void backToLists()
+    return
+  }
+
+  if (screen === 'add') {
+    const type = eventType(event)
+    if (type === OsEventTypeList.LONG_PRESS_EVENT) void listenForItem()
+    else if (type === OsEventTypeList.DOUBLE_CLICK_EVENT) void finishAdding()
+    else if (type === OsEventTypeList.FOREGROUND_EXIT_EVENT) voice.cancel()
+    else if (type === OsEventTypeList.FOREGROUND_ENTER_EVENT) {
+      sentHeader = sentBody = ''
+      void update()
+    }
     return
   }
 
@@ -316,6 +461,7 @@ function onEvent(event: EvenHubEvent): void {
 
 export async function start(b: EvenAppBridge): Promise<void> {
   bridge = b
+  voice.useBridge(b)
   screen = state.creds ? 'lists' : 'signedOut'
   rebuildRows()
   sentHeader = renderHeader()
@@ -341,6 +487,7 @@ export async function start(b: EvenAppBridge): Promise<void> {
     ],
     menuObject: new MenuContainerProperty({
       menuItems: [
+        new MenuItemProperty({ itemID: MENU_ADD, itemName: 'Add item' }),
         new MenuItemProperty({ itemID: MENU_SYNC, itemName: 'Sync all' }),
         new MenuItemProperty({ itemID: MENU_LISTS, itemName: 'All lists' }),
       ],

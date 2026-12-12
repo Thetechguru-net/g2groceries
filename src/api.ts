@@ -48,8 +48,9 @@ async function call<T>(creds: Creds, route: string, extra: Record<string, unknow
     try {
       res = await send()
     } catch (err) {
-      // Every route is safe to repeat; retry once in case a stale connection was reused.
-      if ((err as Error)?.name === 'TimeoutError') throw err
+      // Retry once in case a stale connection was reused, except for adding an
+      // item: the proxy may have received it, and repeating would add it twice.
+      if ((err as Error)?.name === 'TimeoutError' || route === 'add-item') throw err
       log.warn(`${what} → no response after ${ms()}: ${(err as Error)?.message}; retrying`)
       await new Promise((resolve) => setTimeout(resolve, 250))
       res = await send()
@@ -80,6 +81,9 @@ export const api = {
     call<{ ok: true }>(c, 'clear-crossed-off', { listId }),
   toggle: (c: Creds, listId: string, itemId: string, crossedOff: boolean) =>
     call<{ ok: true }>(c, 'toggle', { listId, itemId, crossedOff }),
+  /** Add an item; OurGroceries picks its category from the item name. */
+  addItem: (c: Creds, listId: string, value: string) =>
+    call<{ ok: true; itemId?: string }>(c, 'add-item', { listId, value }),
   /** Recent log lines from the Android companion (not available from the Node proxy). */
   serverLog: (c: Creds) => call<{ lines: string[] }>(c, 'log').then((r) => r.lines),
 }

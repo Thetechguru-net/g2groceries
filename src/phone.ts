@@ -13,9 +13,13 @@ let confirmingSignOut = false
 let formError = ''
 let submitting = false
 let logsOpen = false
+let voiceOpen = false
 let serverLog = ''
 
 function render(): void {
+  // Don't rebuild the page under someone typing their Soniox key; the field
+  // saves and re-renders when it loses focus.
+  if (document.activeElement?.id === 'sonioxkey') return
   if (!state.creds || state.authFailed) renderSignIn()
   else renderAccount()
 }
@@ -93,8 +97,17 @@ function renderAccount(): void {
         : 'Sign out and forget credentials'}</button>
       <p class="muted small">On the glasses: swipe to move · press to open a list ·
         long-press to check or uncheck · double-press to jump to the next category ·
-        menu → All lists or Sync all.</p>
+        menu → Add item, Sync all or All lists.</p>
     </div>
+    <details id="voice" class="card" ${voiceOpen ? 'open' : ''}>
+      <summary>Voice input (Soniox)</summary>
+      <p class="muted small">Add item, in the glasses menu, listens through the glasses microphone and
+        uses <a href="https://soniox.com">Soniox</a> to recognise speech. The key is stored on this phone only
+        and is kept when you sign out.</p>
+      <label>Soniox API key<input id="sonioxkey" type="password" autocomplete="off" spellcheck="false"
+        value="${esc(state.sonioxKey)}"></label>
+      <p class="muted small">${state.sonioxKey ? 'Key saved.' : 'No key saved.'} Saved when you leave the field.</p>
+    </details>
     <details id="logs" class="card" ${logsOpen ? 'open' : ''}>
       <summary>Diagnostic log</summary>
       <button id="copylog" class="secondary">Copy log</button>
@@ -106,6 +119,14 @@ function renderAccount(): void {
   root.querySelector('#logs')!.addEventListener('toggle', (e) => {
     logsOpen = (e.target as HTMLDetailsElement).open
     renderLog()
+  })
+  root.querySelector('#voice')!.addEventListener('toggle', (e) => {
+    voiceOpen = (e.target as HTMLDetailsElement).open
+  })
+  const keyInput = root.querySelector<HTMLInputElement>('#sonioxkey')!
+  keyInput.addEventListener('blur', () => {
+    if (keyInput.value.trim() !== state.sonioxKey) void store.setSonioxKey(keyInput.value)
+    else render()
   })
   root.querySelector('#copylog')!.addEventListener('click', () => void copyLog())
   root.querySelector('#loadserverlog')!.addEventListener('click', () => void loadServerLog())

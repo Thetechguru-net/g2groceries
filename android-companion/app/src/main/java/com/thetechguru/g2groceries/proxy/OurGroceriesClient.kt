@@ -109,6 +109,13 @@ internal class OurGroceriesClient(
         )
     }
 
+    /** Add an item without a category; OurGroceries picks one from the item name. */
+    @Synchronized
+    fun addItem(listId: String, value: String): String? = withSession {
+        command("insertItem", JSONObject().put("listId", listId).put("value", value))
+            .optString("itemId").takeIf(String::isNotBlank)
+    }
+
     @Synchronized
     fun clearCrossedOff(listId: String) = withSession {
         command("deleteAllCrossedOffItems", JSONObject().put("listId", listId))

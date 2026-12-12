@@ -29,11 +29,18 @@ Sign in on the phone screen. The **Server** field defaults to the Android compan
 |---|---|---|---|---|
 | Lists | move | open list | — | exit |
 | Items | move | — | check / uncheck | jump to next category |
+| Add item | — | — | listen for another item | back to the list and sync |
 
-Contextual menu: **Sync all** and **All lists**. Double-press moves through the categories in order, then the crossed-off items, then back to the first category. Opening a list, choosing **Sync all**, and choosing **All lists** permanently delete all checked-off items from that OurGroceries list.
+Contextual menu: **Add item**, **Sync all** and **All lists**. Double-press moves through the categories in order, then the crossed-off items, then back to the first category. Opening a list, choosing **Sync all**, and choosing **All lists** permanently delete all checked-off items from that OurGroceries list.
 
 Only unchecked items are retrieved from OurGroceries and grouped under category headings. Items checked off locally remain visible until the next successful refresh; checked items are not downloaded.
 List names show the number of unchecked items in each list.
+
+## Adding items by voice
+
+Choose **Add item** from the menu while a list is open. The app listens through the glasses microphone, sends the audio to [Soniox](https://soniox.com) real-time speech-to-text (`stt-rt-v6`, with endpoint detection), and adds what you said to the list as one item. OurGroceries picks the item's category. Listening stops after each item; press and hold to add another, and double-press to return to the list, which then syncs.
+
+Enter a Soniox API key on the phone under **Voice input (Soniox)**. The key is stored on the phone only (in the Even app's storage, not cleared by sign-out) and is sent straight from the phone to Soniox. `app.json` declares the `g2-microphone` permission and whitelists `wss://stt-rt.soniox.com/`.
 
 ## Why there is a server
 

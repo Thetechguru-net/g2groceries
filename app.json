@@ -2,16 +2,20 @@
   "package_id": "com.thetechguru.g2groceries",
   "edition": "202601",
   "name": "G2Groceries",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "min_app_version": "2.0.0",
   "min_sdk_version": "0.0.16",
   "entrypoint": "index.html",
   "permissions": [{
       "name": "network",
-      "desc": "This app needs to access the network in order to read and update OurGroceries",
+      "desc": "This app needs to access the network in order to read and update OurGroceries, and to recognise spoken items with Soniox",
       "whitelist": [
-        "http://127.0.0.1:42225/"
+        "http://127.0.0.1:42225/",
+        "wss://stt-rt.soniox.com/"
       ]
+    }, {
+      "name": "g2-microphone",
+      "desc": "This app uses the glasses microphone to add items to a list by voice"
     }],
   "supported_languages": [
     "en"

@@ -120,6 +120,15 @@ const routes: Record<string, (c: Creds, body: Body) => Promise<unknown>> = {
     return { ok: true }
   },
 
+  async 'add-item'(c, body) {
+    const listId = String(body.listId ?? '')
+    const value = String(body.value ?? '').trim()
+    if (!listId || !value) throw new HttpError(400, 'listId and value required')
+    // autoCategory: let OurGroceries pick the category from the item name.
+    const res = await withClient(c, (og) => og.addItemToList(listId, value, undefined, true))
+    return { ok: true, itemId: res?.itemId }
+  },
+
   async 'clear-crossed-off'(c, body) {
     const listId = String(body.listId ?? '')
     if (!listId) throw new HttpError(400, 'listId required')

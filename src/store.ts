@@ -15,6 +15,7 @@ const K = {
   lists: 'og.lists',
   pending: 'og.pending',
   checkedAt: 'og.checkedAt',
+  sonioxKey: 'og.sonioxKey',
   list: (id: string) => `og.list.${id}`,
 }
 
@@ -32,6 +33,8 @@ export const state = {
   message: '',
   /** Set when stored credentials were rejected; the phone shows the sign-in form again. */
   authFailed: false,
+  /** Soniox API key for adding items by voice; kept on this phone, not cleared by sign-out. */
+  sonioxKey: '',
 }
 
 type Listener = () => void
@@ -74,16 +77,18 @@ function handleError(err: unknown): void {
 // ---------------------------------------------------------------- startup
 
 export async function init(): Promise<void> {
-  const [creds, lists, pending, checkedAt] = await Promise.all([
+  const [creds, lists, pending, checkedAt, sonioxKey] = await Promise.all([
     load<Creds>(K.creds),
     load<ListSummary[]>(K.lists),
     load<Record<string, PendingChange>>(K.pending),
     load<Record<string, number>>(K.checkedAt),
+    load<string>(K.sonioxKey),
   ])
   state.creds = creds
   state.lists = lists ?? []
   state.pending = pending ?? {}
   state.checkedAt = checkedAt ?? {}
+  state.sonioxKey = sonioxKey ?? ''
   emit()
 }
 
@@ -193,6 +198,20 @@ async function clearAllCrossedOff(): Promise<boolean> {
 }
 
 const CLEAR_FAILED = 'Checked items not deleted'
+
+export async function setSonioxKey(key: string): Promise<void> {
+  state.sonioxKey = key.trim()
+  await save(K.sonioxKey, state.sonioxKey || null)
+  emit()
+}
+
+/** Add an item to a list on OurGroceries. Throws so the caller can show the failure. */
+export async function addItem(listId: string, value: string): Promise<void> {
+  const creds = state.creds
+  if (!creds) throw new Error('Not signed in')
+  log.info(`add "${value}" to ${listId}`)
+  await api.addItem(creds, listId, value)
+}
 
 export function closeList(): void {
   state.list = null

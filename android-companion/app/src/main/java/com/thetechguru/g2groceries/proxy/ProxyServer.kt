@@ -77,6 +77,15 @@ class ProxyServer : NanoHTTPD("127.0.0.1", PORT) {
                         )
                         put("ok", true)
                     }
+                    "add-item" -> {
+                        val listId = body.optString("listId")
+                        val value = body.optString("value").trim()
+                        if (listId.isBlank() || value.isEmpty()) {
+                            throw HttpError(Response.Status.BAD_REQUEST, "listId and value required")
+                        }
+                        put("ok", true)
+                        client.addItem(listId, value)?.let { put("itemId", it) }
+                    }
                     "clear-crossed-off" -> {
                         val listId = body.optString("listId")
                         if (listId.isBlank()) throw HttpError(Response.Status.BAD_REQUEST, "listId required")
@@ -116,7 +125,7 @@ class ProxyServer : NanoHTTPD("127.0.0.1", PORT) {
 
     /** Request details safe to log (never the credentials). */
     private fun describe(body: JSONObject): String =
-        listOf("listId", "itemId", "crossedOff")
+        listOf("listId", "itemId", "crossedOff", "value")
             .filter { body.has(it) }
             .joinToString(" ") { "$it=${body.opt(it)}" }
 
