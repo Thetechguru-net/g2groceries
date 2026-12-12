@@ -1,17 +1,21 @@
-// Voice capture for adding items: streams the glasses microphone to Soniox
-// real-time speech-to-text and reports one utterance at a time.
+// Voice capture for adding items: push-to-talk over Soniox real-time
+// speech-to-text.
 //
-// One listen() call = one utterance. Soniox's endpoint detection marks the end
-// of speech with a final "<end>" token; the finalized text before it is the
-// item. The microphone and the WebSocket are both closed after every
-// utterance, so nothing is captured between items.
+// listen() opens the glasses microphone and streams it to Soniox; release()
+// closes the microphone and tells Soniox the audio has ended. Soniox then
+// finalizes everything said and sends a "finished" message, and listen()
+// resolves with that text: one item per hold. The microphone and the
+// WebSocket are both closed after every item, so nothing is captured between
+// holds.
 import { AudioInputSource, type EvenAppBridge } from '@evenrealities/even_hub_sdk'
 import { log } from './log'
 
 const SONIOX_URL = 'wss://stt-rt.soniox.com/transcribe-websocket'
 const MODEL = 'stt-rt-v6'
-/** Give up if nothing usable was heard in this long. */
-const LISTEN_TIMEOUT_MS = 15_000
+/** Stop listening on its own if the press is held this long. */
+const MAX_HOLD_MS = 30_000
+/** After release, wait this long for Soniox's final text before using what we have. */
+const FINISH_TIMEOUT_MS = 8_000
 
 export interface ListenCallbacks {
   /** Text heard so far, finalized plus provisional; for live feedback. */
@@ -32,13 +36,18 @@ export function handleAudio(pcm: Uint8Array | number[] | string): void {
 
 export const isListening = () => active !== null
 
+/** The press was released: stop the microphone and let the pending listen() resolve with what was said. */
+export function release(): void {
+  active?.release()
+}
+
 /** Stop listening without a result; the pending listen() resolves to ''. */
 export function cancel(): void {
   active?.finish('')
 }
 
 /**
- * Listen for one utterance and resolve with its text ('' if nothing was
+ * Listen until release() and resolve with what was said ('' if nothing was
  * heard or it was cancelled). Rejects on a Soniox or microphone error.
  */
 export function listen(apiKey: string, callbacks: ListenCallbacks): Promise<string> {
@@ -58,15 +67,17 @@ class Session {
   private ws: WebSocket
   private queued: Uint8Array[] = []
   private finalText = ''
+  private provisional = ''
+  private released = false
   private done = false
   private timer: ReturnType<typeof setTimeout>
 
   constructor(private bridge: EvenAppBridge, apiKey: string, private callbacks: ListenCallbacks) {
     this.result = new Promise((resolve, reject) => { this.resolve = resolve; this.reject = reject })
     this.timer = setTimeout(() => {
-      log.info('voice: no speech before timeout')
-      this.finish('')
-    }, LISTEN_TIMEOUT_MS)
+      log.info('voice: held too long; stopping')
+      this.release()
+    }, MAX_HOLD_MS)
 
     // Browsers can't set an Authorization header on a WebSocket; Soniox
     // accepts the key as the second entry of the protocols list instead.
@@ -76,7 +87,10 @@ class Session {
     this.ws.onmessage = (e) => this.onMessage(e.data)
     this.ws.onerror = () => this.fail(new Error('Could not reach Soniox'))
     this.ws.onclose = (e) => {
-      if (!this.done) this.fail(new Error(`Soniox closed the connection (${e.code}${e.reason ? `: ${e.reason}` : ''})`))
+      if (this.done) return
+      // After release the server may close once it has sent everything; use what arrived.
+      if (this.released) this.finish(this.finalText + this.provisional)
+      else this.fail(new Error(`Soniox closed the connection (${e.code}${e.reason ? `: ${e.reason}` : ''})`))
     }
 
     log.info('voice: listening')
@@ -88,29 +102,46 @@ class Session {
   }
 
   send(bytes: Uint8Array): void {
-    if (this.done || !bytes.length) return
+    if (this.done || this.released || !bytes.length) return
     if (this.ws.readyState === WebSocket.OPEN) this.ws.send(bytes)
     else this.queued.push(bytes)
   }
 
+  release(): void {
+    if (this.done || this.released) return
+    this.released = true
+    log.info('voice: released')
+    void this.bridge.audioControl(false).catch(() => false)
+    // An empty text frame tells Soniox the audio has ended. If the socket is
+    // still connecting, onOpen sends it after the queued audio.
+    if (this.ws.readyState === WebSocket.OPEN) this.ws.send('')
+    clearTimeout(this.timer)
+    this.timer = setTimeout(() => {
+      log.warn('voice: no final result from Soniox; using what was heard')
+      this.finish(this.finalText + this.provisional)
+    }, FINISH_TIMEOUT_MS)
+  }
+
   private onOpen(): void {
+    // No endpoint detection: the item ends when the press is released, so a
+    // pause mid-item doesn't cut it short.
     this.ws.send(JSON.stringify({
       model: MODEL,
       audio_format: 'pcm_s16le',
       sample_rate: 16000,
       num_channels: 1,
       language_hints: ['en'],
-      enable_endpoint_detection: true,
-      max_endpoint_delay_ms: 1000,
     }))
     for (const bytes of this.queued) this.ws.send(bytes)
     this.queued = []
+    if (this.released) this.ws.send('')
   }
 
   private onMessage(data: unknown): void {
     if (typeof data !== 'string') return
     let msg: {
       tokens?: { text: string; is_final: boolean }[]
+      finished?: boolean
       error_code?: number
       error_type?: string
       error_message?: string
@@ -125,16 +156,18 @@ class Session {
       this.fail(new Error(msg.error_code === 401 ? 'Soniox rejected the API key' : msg.error_message || 'Soniox error'))
       return
     }
-    let provisional = ''
+    // Each response repeats the provisional (non-final) tail in full.
+    this.provisional = ''
     for (const token of msg.tokens ?? []) {
-      if (token.text === '<end>') {
-        this.finish(this.finalText)
-        return
-      }
+      if (token.text.startsWith('<')) continue // control tokens such as <fin>
       if (token.is_final) this.finalText += token.text
-      else provisional += token.text
+      else this.provisional += token.text
     }
-    this.callbacks.onPartial((this.finalText + provisional).trim())
+    if (msg.finished) {
+      this.finish(this.finalText)
+      return
+    }
+    this.callbacks.onPartial((this.finalText + this.provisional).trim())
   }
 
   private fail(err: Error): void {
@@ -154,10 +187,8 @@ class Session {
   private stop(): void {
     this.done = true
     clearTimeout(this.timer)
-    void this.bridge.audioControl(false).catch(() => false)
+    if (!this.released) void this.bridge.audioControl(false).catch(() => false)
     try {
-      // An empty text frame tells Soniox the audio has ended.
-      if (this.ws.readyState === WebSocket.OPEN) this.ws.send('')
       this.ws.close()
     } catch {
       // already closed

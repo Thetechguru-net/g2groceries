@@ -13,9 +13,8 @@
 //   Items screen:  swipe = move, long press = check / uncheck,
 //                  double press = jump to the next category, cycling through
 //                  the crossed-off section back to the first category
-//   Add item:      listens for one item and adds it to the open list;
-//                  long press = listen for another, double press = back to the
-//                  list and sync
+//   Add item:      push-to-talk: hold = listen, release = add what was said
+//                  to the open list; double press = back to the list and sync
 //   Menu:          Add item, Sync all, All lists
 import {
   CreateStartUpPageContainer, MenuContainerProperty, MenuItemProperty, OsEventTypeList, TextContainerProperty,
@@ -112,7 +111,7 @@ let screen: 'signedOut' | 'lists' | 'items' | 'add' = 'signedOut'
 
 /** Add-item screen: what it is doing, what it heard, and what it has added this visit. */
 const add = {
-  phase: 'ready' as 'listening' | 'adding' | 'ready',
+  phase: 'ready' as 'listening' | 'recognising' | 'adding' | 'ready',
   heard: '',
   message: '',
   added: [] as string[],
@@ -201,13 +200,16 @@ function renderBody(): string {
 function renderAdd(): string {
   const lines: string[] = []
   if (add.phase === 'listening') {
-    lines.push('Listening… say an item.')
+    lines.push('Listening… release to add.')
+    if (add.heard) lines.push(`"${add.heard}"`)
+  } else if (add.phase === 'recognising') {
+    lines.push('Recognising…')
     if (add.heard) lines.push(`"${add.heard}"`)
   } else if (add.phase === 'adding') {
     lines.push(`Adding "${add.heard}"…`)
   } else {
-    if (add.message) lines.push(add.message)
-    lines.push('', 'Press and hold to add another.', 'Double-tap to finish.')
+    if (add.message) lines.push(add.message, '')
+    lines.push('Hold and say an item.', 'Double-tap to finish.')
   }
   if (add.added.length) {
     // The most recent items, one per line, as many as fit below the prompt.
@@ -314,18 +316,17 @@ function jumpToNextSection(): void {
 
 // ---------------------------------------------------------------- add item
 
-/** Open the add screen for the current list and listen for the first item. */
+/** Open the add screen for the current list; listening waits for a long press. */
 function startAdding(): void {
   if (screen !== 'items' || !state.list) return
   add.added = []
   add.heard = ''
-  add.message = ''
+  add.message = state.sonioxKey ? '' : 'Add a Soniox API key on your phone first (Voice input).'
   add.phase = 'ready'
   show('add')
-  void listenForItem()
 }
 
-/** Listen for one utterance and add it to the list; then wait for a long press. */
+/** While the press is held, listen; on release, add what was said to the list. */
 async function listenForItem(): Promise<void> {
   const list = state.list
   if (screen !== 'add' || !list || add.phase !== 'ready') return
@@ -378,6 +379,14 @@ async function listenForItem(): Promise<void> {
   void update()
 }
 
+/** The press was released: stop listening and wait for the final text. */
+function releaseListening(): void {
+  if (add.phase !== 'listening') return
+  add.phase = 'recognising'
+  voice.release()
+  void update()
+}
+
 /** "milk." → "Milk": drop the sentence punctuation speech recognition adds. */
 function cleanItem(text: string): string {
   const t = text.trim().replace(/[.!?,;:]+$/, '').trim()
@@ -418,6 +427,7 @@ function onEvent(event: EvenHubEvent): void {
   if (screen === 'add') {
     const type = eventType(event)
     if (type === OsEventTypeList.LONG_PRESS_EVENT) void listenForItem()
+    else if (type === OsEventTypeList.LONG_PRESS_RELEASE_EVENT) releaseListening()
     else if (type === OsEventTypeList.DOUBLE_CLICK_EVENT) void finishAdding()
     else if (type === OsEventTypeList.FOREGROUND_EXIT_EVENT) voice.cancel()
     else if (type === OsEventTypeList.FOREGROUND_ENTER_EVENT) {
